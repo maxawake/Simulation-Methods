@@ -141,7 +141,6 @@ Primitive get_primitive(const Conservative &U, Parameters &params)
             Q[1](i, j) = u;
             Q[2](i, j) = v;
             Q[3](i, j) = p;
-
         }
     }
     return Q;
@@ -416,15 +415,71 @@ void apply_bc(Conservative &U, Parameters &p)
         // X transmissive
         for (int j = 0; j < ny; ++j)
         {
-            U[c](0, j)    = U[c](1, j);
-            U[c](nx-1, j) = U[c](nx-2, j);
+            U[c](0, j) = U[c](1, j);
+            U[c](nx - 1, j) = U[c](nx - 2, j);
         }
 
         // Y transmissive
         for (int i = 0; i < nx; ++i)
         {
-            U[c](i, 0)    = U[c](i, 1);
-            U[c](i, ny-1) = U[c](i, ny-2);
+            U[c](i, 0) = U[c](i, 1);
+            U[c](i, ny - 1) = U[c](i, ny - 2);
+        }
+    }
+}
+
+void apply_bc_rt(Conservative &U, Parameters &p)
+{
+    const int nx = p.nx;
+    const int ny = p.ny;
+
+    // X periodic
+    for (int c = 0; c < 4; ++c)
+    {
+        for (int j = 0; j < ny; ++j)
+        {
+            U[c](0, j)      = U[c](nx - 2, j); // left ghost = last interior
+            U[c](nx - 1, j) = U[c](1, j);      // right ghost = first interior
+        }
+    }
+
+    // Y reflecting walls
+    for (int i = 0; i < nx; ++i)
+    {
+        // bottom ghost j = 0 mirrors j = 1
+        U[0](i, 0) = U[0](i, 1);   // rho
+        U[1](i, 0) = U[1](i, 1);   // rho*u (tangential, copy)
+        U[2](i, 0) = -U[2](i, 1);  // rho*v (normal reflect)
+        U[3](i, 0) = U[3](i, 1);   // E
+
+        // top ghost j = ny-1 mirrors j = ny-2
+        U[0](i, ny - 1) = U[0](i, ny - 2);
+        U[1](i, ny - 1) = U[1](i, ny - 2);
+        U[2](i, ny - 1) = -U[2](i, ny - 2);
+        U[3](i, ny - 1) = U[3](i, ny - 2);
+    }
+}
+
+
+void add_gravity(Conservative &U, const Primitive &Q, Parameters &params)
+{
+    double gx = 0.0;
+    double gy = -1.0; // downward gravity
+
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            double rho = Q[0](i, j);
+            double u = Q[1](i, j);
+            double v = Q[2](i, j);
+
+            // Momentum source
+            U[1](i, j) += params.dt * rho * gx;
+            U[2](i, j) += params.dt * rho * gy;
+
+            // Energy source
+            U[3](i, j) += params.dt * rho * (u * gx + v * gy);
         }
     }
 }
@@ -432,7 +487,7 @@ void apply_bc(Conservative &U, Parameters &p)
 void step(Conservative &U, Parameters &params)
 {
     // apply_periodic_bc(U, params);
-    apply_bc(U, params);
+    apply_bc_rt(U, params);
 
     Primitive Q = get_primitive(U, params);
     double dt = timestep(Q, params);
@@ -512,7 +567,87 @@ void step(Conservative &U, Parameters &params)
             }
         }
     }
+
+    Primitive Q_new = get_primitive(U_new, params);
+    add_gravity(U_new, Q_new, params);
+
     U = U_new;
+}
+
+
+Conservative initialize_rayleigh_taylor(Parameters &params)
+{
+    Conservative U = make_conservative(params.nx, params.ny);
+
+    const double rho_heavy = 2.0;
+    const double rho_light = 1.0;
+    const double p0 = 2.5;
+    const double g = 1.0; // gravity magnitude
+    const double A = 1.0e-2;
+    const int mode = 2;
+    const double interface_thickness = 0.02;
+
+    const double Lx = (params.nx - 2) * params.dx;
+    const double y0 = 0.0; // center interface at y = 0
+
+    // Build coordinate arrays consistent with your solver
+    std::vector<double> x(params.nx);
+    std::vector<double> y(params.ny);
+
+    for (int i = 0; i < params.nx; ++i)
+        x[i] = (i - 1) * params.dx - 0.5 * Lx;
+
+    for (int j = 0; j < params.ny; ++j)
+        y[j] = (j - 1) * params.dy - 0.5 * (params.ny - 2) * params.dy;
+
+    // Step 1: compute density field (smooth interface)
+    Grid2D<double> rho(params.nx, params.ny);
+
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            double Y = y[j];
+            rho(i, j) = 0.5 * (rho_heavy + rho_light) + 0.5 * (rho_heavy - rho_light) * std::tanh((Y - y0) / interface_thickness);
+        }
+    }
+
+    // Step 2: hydrostatic pressure integration dp/dy = -rho g
+    Grid2D<double> p(params.nx, params.ny);
+
+    for (int i = 1; i < params.nx - 1; ++i)
+        p(i, 1) = p0;
+
+    for (int j = 2; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            double rho_face = 0.5 * (rho(i, j) + rho(i, j - 1));
+            double dy = y[j] - y[j - 1];
+            p(i, j) = p(i, j - 1) - rho_face * g * dy;
+        }
+    }
+
+    // Step 3: velocity perturbation near interface
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            double X = x[i];
+            double Y = y[j];
+
+            double u = 0.0;
+            double v = A * std::sin(2.0 * M_PI * mode * (X - x[1]) / Lx) * std::exp(-std::pow((Y - y0) / interface_thickness, 2));
+
+            Cell Q = {rho(i, j), u, v, p(i, j)};
+            Cell Uc = get_conservative_cell(Q, params);
+
+            for (int c = 0; c < 4; ++c)
+                U[c](i, j) = Uc[c];
+        }
+    }
+
+    return U;
 }
 
 Conservative initialize_shock(Parameters &params)
@@ -521,7 +656,7 @@ Conservative initialize_shock(Parameters &params)
     Cell Q = {0.0, 0.0, 0.0, 0.0};
     for (int j = 0; j < params.ny; ++j)
     {
-        for (int i = 0; i < params.nx ; ++i)
+        for (int i = 0; i < params.nx; ++i)
         {
             if (j < params.ny / 2)
             {
@@ -559,7 +694,9 @@ int main()
     params.dx = 0.01;
     params.dy = 0.01;
     params.dt = 0.0001;
-    Conservative U = initialize_shock(params);
+    // Conservative U = initialize_shock(params);
+    Conservative U = initialize_rayleigh_taylor(params);
+    apply_bc_rt(U, params);
 
     Primitive Q = get_primitive(U, params);
     save_fluid_hdf5(Q, "initial.h5");
@@ -568,7 +705,7 @@ int main()
     double t_end = 10.0;
     double t_save = 0.01;
     while (true)
-    {        
+    {
         printf("Time: %f\r\n", time);
         step(U, params);
         time += params.dt;
