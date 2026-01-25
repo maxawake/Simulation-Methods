@@ -1,0 +1,1 @@
+g++ -O3 -march=native -ffast-math -funroll-loops main.cpp -lhdf5 -o main && ./main

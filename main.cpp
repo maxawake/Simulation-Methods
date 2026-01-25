@@ -545,17 +545,24 @@ void apply_bc_rt(Conservative &U, Parameters &p)
     }
 }
 
-void add_gravity(Conservative &U, double dt, double gy, int nx, int ny)
+void add_gravity(Conservative &U, double dt, double gy, int nx, int ny)// Parameters &params)
 {
     for (int j = 1; j < ny - 1; ++j)
         for (int i = 1; i < nx - 1; ++i)
         {
             double rho = U[0](i, j);
-            double v = U[2](i, j) / rho;  // current velocity
-            
-            // momentum and energy together using current state
-            U[2](i, j) += rho * gy * dt;
-            U[3](i, j) += rho * gy * v * dt + 0.5 * rho * gy * gy * dt * dt;
+
+            double my_old = U[2](i, j);
+
+            // momentum update
+            double my_new = my_old + rho * gy * dt;
+            U[2](i, j) = my_new;
+
+            // midpoint velocity for energy update
+            double v_mid = 0.5 * (my_old + my_new) / rho;
+
+            // energy update
+            U[3](i, j) += rho * gy * v_mid * dt;
         }
 }
 
@@ -782,8 +789,8 @@ int main()
     save_fluid_hdf5(Q, "initial.h5");
 
     double time = 0.0;
-    double t_end = 20.0;
-    double t_every = 0.1;
+    double t_end = 30.0;
+    double t_every = 0.05;
     double t_save = t_every;
     int plotStep = 0;
     while (time < t_end)
