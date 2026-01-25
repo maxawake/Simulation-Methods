@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <limits>
 #include <array>
+#include <sstream>
+#include <iomanip>
 
 template <typename T>
 struct Grid2D
@@ -406,24 +408,111 @@ void apply_periodic_bc(Conservative &U, Parameters &params)
     }
 }
 
-void apply_bc(Conservative &U, Parameters &p)
+enum BCType
 {
-    int nx = p.nx, ny = p.ny;
+    BC_PERIODIC,
+    BC_TRANSMISSIVE,
+    BC_REFLECTING
+};
 
-    for (int c = 0; c < 4; ++c)
+struct BCConfig
+{
+    BCType left;
+    BCType right;
+    BCType bottom;
+    BCType top;
+};
+
+void apply_bc(Conservative &U, Parameters &p, BCConfig bc)
+{
+    int nx = p.nx;
+    int ny = p.ny;
+
+    // ---------- LEFT ----------
+    for (int j = 0; j < ny; ++j)
     {
-        // X transmissive
-        for (int j = 0; j < ny; ++j)
+        if (bc.left == BC_PERIODIC)
         {
-            U[c](0, j) = U[c](1, j);
-            U[c](nx - 1, j) = U[c](nx - 2, j);
+            for (int c = 0; c < 4; ++c)
+                U[c](0, j) = U[c](nx - 2, j);
         }
-
-        // Y transmissive
-        for (int i = 0; i < nx; ++i)
+        else if (bc.left == BC_TRANSMISSIVE)
         {
-            U[c](i, 0) = U[c](i, 1);
-            U[c](i, ny - 1) = U[c](i, ny - 2);
+            for (int c = 0; c < 4; ++c)
+                U[c](0, j) = U[c](1, j);
+        }
+        else if (bc.left == BC_REFLECTING)
+        {
+            U[0](0, j) = U[0](1, j);
+            U[1](0, j) = -U[1](1, j); // flip x momentum
+            U[2](0, j) = U[2](1, j);
+            U[3](0, j) = U[3](1, j);
+        }
+    }
+
+    // ---------- RIGHT ----------
+    for (int j = 0; j < ny; ++j)
+    {
+        if (bc.right == BC_PERIODIC)
+        {
+            for (int c = 0; c < 4; ++c)
+                U[c](nx - 1, j) = U[c](1, j);
+        }
+        else if (bc.right == BC_TRANSMISSIVE)
+        {
+            for (int c = 0; c < 4; ++c)
+                U[c](nx - 1, j) = U[c](nx - 2, j);
+        }
+        else if (bc.right == BC_REFLECTING)
+        {
+            U[0](nx - 1, j) = U[0](nx - 2, j);
+            U[1](nx - 1, j) = -U[1](nx - 2, j);
+            U[2](nx - 1, j) = U[2](nx - 2, j);
+            U[3](nx - 1, j) = U[3](nx - 2, j);
+        }
+    }
+
+    // ---------- BOTTOM ----------
+    for (int i = 0; i < nx; ++i)
+    {
+        if (bc.bottom == BC_PERIODIC)
+        {
+            for (int c = 0; c < 4; ++c)
+                U[c](i, 0) = U[c](i, ny - 2);
+        }
+        else if (bc.bottom == BC_TRANSMISSIVE)
+        {
+            for (int c = 0; c < 4; ++c)
+                U[c](i, 0) = U[c](i, 1);
+        }
+        else if (bc.bottom == BC_REFLECTING)
+        {
+            U[0](i, 0) = U[0](i, 1);
+            U[1](i, 0) = U[1](i, 1);
+            U[2](i, 0) = -U[2](i, 1); // flip y momentum
+            U[3](i, 0) = U[3](i, 1);
+        }
+    }
+
+    // ---------- TOP ----------
+    for (int i = 0; i < nx; ++i)
+    {
+        if (bc.top == BC_PERIODIC)
+        {
+            for (int c = 0; c < 4; ++c)
+                U[c](i, ny - 1) = U[c](i, 1);
+        }
+        else if (bc.top == BC_TRANSMISSIVE)
+        {
+            for (int c = 0; c < 4; ++c)
+                U[c](i, ny - 1) = U[c](i, ny - 2);
+        }
+        else if (bc.top == BC_REFLECTING)
+        {
+            U[0](i, ny - 1) = U[0](i, ny - 2);
+            U[1](i, ny - 1) = U[1](i, ny - 2);
+            U[2](i, ny - 1) = -U[2](i, ny - 2);
+            U[3](i, ny - 1) = U[3](i, ny - 2);
         }
     }
 }
@@ -438,8 +527,8 @@ void apply_bc_rt(Conservative &U, Parameters &p)
     {
         for (int j = 0; j < ny; ++j)
         {
-            U[c](0, j)      = U[c](nx - 2, j); // left ghost = last interior
-            U[c](nx - 1, j) = U[c](1, j);      // right ghost = first interior
+            U[c](0, j) = U[c](nx - 2, j); // left ghost = last interior
+            U[c](nx - 1, j) = U[c](1, j); // right ghost = first interior
         }
     }
 
@@ -447,10 +536,10 @@ void apply_bc_rt(Conservative &U, Parameters &p)
     for (int i = 0; i < nx; ++i)
     {
         // bottom ghost j = 0 mirrors j = 1
-        U[0](i, 0) = U[0](i, 1);   // rho
-        U[1](i, 0) = U[1](i, 1);   // rho*u (tangential, copy)
-        U[2](i, 0) = -U[2](i, 1);  // rho*v (normal reflect)
-        U[3](i, 0) = U[3](i, 1);   // E
+        U[0](i, 0) = U[0](i, 1);  // rho
+        U[1](i, 0) = U[1](i, 1);  // rho*u (tangential, copy)
+        U[2](i, 0) = -U[2](i, 1); // rho*v (normal reflect)
+        U[3](i, 0) = U[3](i, 1);  // E
 
         // top ghost j = ny-1 mirrors j = ny-2
         U[0](i, ny - 1) = U[0](i, ny - 2);
@@ -459,7 +548,6 @@ void apply_bc_rt(Conservative &U, Parameters &p)
         U[3](i, ny - 1) = U[3](i, ny - 2);
     }
 }
-
 
 void add_gravity(Conservative &U, const Primitive &Q, Parameters &params)
 {
@@ -486,9 +574,6 @@ void add_gravity(Conservative &U, const Primitive &Q, Parameters &params)
 
 void step(Conservative &U, Parameters &params)
 {
-    // apply_periodic_bc(U, params);
-    apply_bc_rt(U, params);
-
     Primitive Q = get_primitive(U, params);
     double dt = timestep(Q, params);
     params.dt = dt;
@@ -573,7 +658,6 @@ void step(Conservative &U, Parameters &params)
 
     U = U_new;
 }
-
 
 Conservative initialize_rayleigh_taylor(Parameters &params)
 {
@@ -688,33 +772,48 @@ int main()
     params.gamma = 1.4;
     params.nghost = 1;
 
-    params.nx = 100 + 2 * params.nghost;
-    params.ny = 100 + 2 * params.nghost;
+    params.nx = 258 + 2 * params.nghost;
+    params.ny = 258 + 2 * params.nghost;
     params.CFL = 0.1;
     params.dx = 0.01;
     params.dy = 0.01;
     params.dt = 0.0001;
     // Conservative U = initialize_shock(params);
+
+    BCConfig bc;
+    bc.left = BC_PERIODIC;
+    bc.right = BC_PERIODIC;
+    bc.bottom = BC_REFLECTING;
+    bc.top = BC_REFLECTING;
+
     Conservative U = initialize_rayleigh_taylor(params);
-    apply_bc_rt(U, params);
+    apply_bc(U, params, bc);
 
     Primitive Q = get_primitive(U, params);
     save_fluid_hdf5(Q, "initial.h5");
 
     double time = 0.0;
-    double t_end = 10.0;
-    double t_save = 0.01;
-    while (true)
+    double t_end = 20.0;
+    double t_every = 0.1;
+    double t_save = t_every;
+    int plotStep = 0;
+    while (time < t_end)
     {
+        apply_bc(U, params, bc);
         printf("Time: %f\r\n", time);
         step(U, params);
         time += params.dt;
 
         if (time > t_save)
         {
+            plotStep++;
             Primitive Q = get_primitive(U, params);
-            save_fluid_hdf5(Q, "fluid_" + std::to_string(static_cast<int>(time * 100)) + ".h5");
-            t_save += 0.01;
+            std::ostringstream name;
+            name << "frame_" << std::setw(4) << std::setfill('0') << plotStep << ".h5";
+
+            std::string filename = name.str();
+            save_fluid_hdf5(Q, filename);
+            t_save += t_every;
         }
     }
 
