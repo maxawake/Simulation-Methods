@@ -33,6 +33,10 @@ using Primitive = std::array<Grid2D<double>, 4>;
 // Conservative variables: [0]=rho, [1]=rho_u, [2]=rho_v, [3]=E
 using Conservative = std::array<Grid2D<double>, 4>;
 
+using Flux = std::array<Grid2D<double>, 4>;
+
+using Cell = std::array<double, 4>;
+
 Primitive make_primitive(int nx, int ny)
 {
     return {Grid2D<double>(nx, ny), Grid2D<double>(nx, ny),
@@ -112,6 +116,7 @@ struct Parameters
     double gamma;
     int nx;
     int ny;
+    int nghost;
     double dx;
     double dy;
     double dt;
@@ -126,58 +131,77 @@ Primitive get_primitive(const Conservative &U, Parameters &params)
         for (int i = 0; i < params.nx; ++i)
         {
             double rho = U[0](i, j);
-            Q[0](i, j) = rho;
-            Q[1](i, j) = U[1](i, j) / rho;
-            Q[2](i, j) = U[2](i, j) / rho;
+            double u = U[1](i, j) / rho;
+            double v = U[2](i, j) / rho;
             double E = U[3](i, j);
-            double kinetic = 0.5 * rho * (Q[1](i, j) * Q[1](i, j) + Q[2](i, j) * Q[2](i, j));
-            Q[3](i, j) = (params.gamma - 1.0) * (E - kinetic);
+            double kinetic = 0.5 * rho * (u * u + v * v);
+            double p = (params.gamma - 1.0) * (E - kinetic);
+
+            Q[0](i, j) = rho;
+            Q[1](i, j) = u;
+            Q[2](i, j) = v;
+            Q[3](i, j) = p;
         }
     }
     return Q;
 }
 
-Conservative flux_x(const Primitive &Q, const Parameters &params)
-{
-    Conservative F = make_conservative(params.nx, params.ny);
-    for (int j = 0; j < params.ny; ++j)
-    {
-        for (int i = 0; i < params.nx; ++i)
-        {
-            double rho = Q[0](i, j);
-            double u = Q[1](i, j);
-            double v = Q[2](i, j);
-            double p = Q[3](i, j);
-            double E = p / (params.gamma - 1.0) + 0.5 * rho * (u * u + v * v);
 
-            F[0](i, j) = rho * u;
-            F[1](i, j) = rho * u * u + p;
-            F[2](i, j) = rho * u * v;
-            F[3](i, j) = (E + p) * u;
-        }
-    }
+Cell get_conservative_cell(const Cell &Q, Parameters &params)
+{
+    double rho = Q[0];
+    double u = Q[1];
+    double v = Q[2];
+    double p = Q[3];
+    double E = p / (params.gamma - 1.0) + 0.5 * rho * (u * u + v * v);
+
+    return {rho, rho * u, rho * v, E};
+}
+
+Cell get_primitive_cell(const Cell &U, Parameters &params)
+{
+    double rho = U[0];
+    double u = U[1] / rho;
+    double v = U[2] / rho;
+    double E = U[3];
+    double kinetic = 0.5 * rho * (u * u + v * v);
+    double p = (params.gamma - 1.0) * (E - kinetic);
+
+    return {rho, u, v, p};
+}
+
+Cell flux_x(const Cell &U, Parameters &params)
+{
+    Cell Q = get_primitive_cell(U, params);
+    double rho = Q[0];
+    double u = Q[1];
+    double v = Q[2];
+    double p = Q[3];
+    double E = p / (params.gamma - 1.0) + 0.5 * rho * (u * u + v * v);
+
+    Cell F;
+    F[0] = rho * u;
+    F[1] = rho * u * u + p;
+    F[2] = rho * u * v;
+    F[3] = (E + p) * u;
+
     return F;
 }
 
-Conservative flux_y(const Primitive &Q, const Parameters &params)
+Cell flux_y(const Cell &U, Parameters &params)
 {
-    Conservative F = make_conservative(params.nx, params.ny);
-    for (int j = 0; j < params.ny; ++j)
-    {
-        for (int i = 0; i < params.nx; ++i)
-        {
-            double rho = Q[0](i, j);
-            double u = Q[1](i, j);
-            double v = Q[2](i, j);
-            double p = Q[3](i, j);
-            double E = p / (params.gamma - 1.0) + 0.5 * rho * (u * u + v * v);
+    Cell Q = get_primitive_cell(U, params);
+    double rho = Q[0];
+    double u = Q[1];
+    double v = Q[2];
+    double p = Q[3];
+    double E = p / (params.gamma - 1.0) + 0.5 * rho * (u * u + v * v);
 
-            F[0](i, j) = rho * v;
-            F[1](i, j) = rho * u * v;
-            F[2](i, j) = rho * v * v + p;
-            F[3](i, j) = (E + p) * v;
-        }
-    }
+    Cell F;
+    F[0] = rho * v;
+    F[1] = rho * u * v;
+    F[2] = rho * v * v + p;
+    F[3] = (E + p) * v;
     return F;
 }
 
@@ -203,7 +227,9 @@ double timestep(const Primitive &Q, const Parameters &params)
             speeds.push_back(std::sqrt(u * u + v * v) + c);
         }
     }
-    float dt = params.CFL * std::min(params.dx, params.dy) / (*std::max_element(speeds.begin(), speeds.end()));
+    double dt = params.CFL * std::min(params.dx, params.dy) / (*std::max_element(speeds.begin(), speeds.end()));
+    dt = std::min(dt, max_dt);
+    dt = std::max(dt, min_dt);
     return dt;
 }
 
@@ -223,7 +249,7 @@ inline double mc_slope(double dL, double dR)
 
 inline void reconstruct_cell_x(
     const Primitive &U, int i, int j,
-    std::array<double, 4> &UL, std::array<double, 4> &UR)
+    Cell &UL, Cell &UR)
 {
     for (int c = 0; c < 4; ++c)
     {
@@ -238,7 +264,7 @@ inline void reconstruct_cell_x(
 
 inline void reconstruct_cell_y(
     const Primitive &U, int i, int j,
-    std::array<double, 4> &UL, std::array<double, 4> &UR)
+    Cell &UL, Cell &UR)
 {
     for (int c = 0; c < 4; ++c)
     {
@@ -251,24 +277,181 @@ inline void reconstruct_cell_y(
     }
 }
 
-void step(Conservative &F, Parameters &params)
+Cell star_state(const Cell &U, Parameters &params, double S, double SM, int direction)
 {
-    Primitive Q = get_primitive(F, params);
+    double E = U[3];
+    Cell Q = get_primitive_cell(U, params);
+    Cell U_star = {0.0, 0.0, 0.0, 0.0};
+    if (direction == 0)
+    {   
+        double rho = Q[0];
+        double u = Q[1];
+        double v = Q[2];
+        double p = Q[3];
 
+        double rho_star = rho * (S - u) / (S - SM);
+        double momx = rho_star * SM;
+        double momy = rho_star * v;
+        double E_star = rho_star * (E / rho + (SM - u) * (SM + p / (rho * (S - u))));
+
+        U_star[0] = rho_star;
+        U_star[1] = momx;
+        U_star[2] = momy;
+        U_star[3] = E_star;
+    
+    }
+    else if (direction == 1)
+    {
+        double rho = Q[0];
+        double u = Q[1];
+        double v = Q[2];
+        double p = Q[3];
+
+        double rho_star = rho * (S - v) / (S - SM);
+        double momx = rho_star * u;
+        double momy = rho_star * SM;
+        double E_star = rho_star * (E / rho + (SM - v) * (SM + p / (rho * (S - v))));
+
+        U_star[0] = rho_star;
+        U_star[1] = momx;
+        U_star[2] = momy;
+        U_star[3] = E_star;
+    }
+    return U_star;
+}
+
+Cell riemann_hllc(
+    const Cell &UL,
+    const Cell &UR,
+    Parameters &params,
+    int direction)
+{
+    double rhoL = UL[0];
+    double uL = UL[1];
+    double vL = UL[2];
+    double pL = UL[3];
+    double EL = pL / (params.gamma - 1.0) + 0.5 * rhoL * (uL * uL + vL * vL);
+
+    double rhoR = UR[0];
+    double uR = UR[1];
+    double vR = UR[2];
+    double pR = UR[3];
+    double ER = pR / (params.gamma - 1.0) + 0.5 * rhoR * (uR * uR + vR * vR);
+
+    double cL = std::sqrt(params.gamma * pL / rhoL);
+    double cR = std::sqrt(params.gamma * pR / rhoR);
+
+    double SL, SR;
+    if (direction == 0)
+    {
+        SL = std::min(uL - cL, uR - cR);
+        SR = std::max(uL + cL, uR + cR);
+    }
+    else
+    {
+        SL = std::min(vL - cL, vR - cR);
+        SR = std::max(vL + cL, vR + cR);
+    }
+
+    double SM = (pR - pL + rhoL * uL * (SL - uL) - rhoR * uR * (SR - uR)) / (rhoL * (SL - uL) - rhoR * (SR - uR));
+
+    Cell FL = flux_x(UL, params);
+    Cell FR = flux_x(UR, params);
+
+    if (SL >= 0.0)
+    {
+        return FL;
+    }
+    if (SM >= 0.0)
+    {
+        Cell U_starL = star_state(UL, params, SL, SM, direction);
+        Cell F_starL;
+        for (int c = 0; c < 4; ++c)
+        {
+            F_starL[c] = FL[c] + SL * (U_starL[c] - UL[c]);
+        }
+        return F_starL;
+      
+    }
+    if (SR > 0.0)
+    {
+        Cell U_starR = star_state(UR, params, SR, SM, direction);
+        Cell F_starR;
+        for (int c = 0; c < 4; ++c)
+        {
+            F_starR[c] = FR[c] + SR * (U_starR[c] - UR[c]);
+        }
+        return F_starR;
+    }
+    return FR;
+}
+
+void apply_periodic_bc(Conservative &U, Parameters &params)
+{
+    for (int c = 0; c < 4; ++c)
+    {
+        for (int j = 0; j < params.ny; ++j)
+        {
+            U[c](0, j) = U[c](params.nx - 2, j);
+            U[c](params.nx - 1, j) = U[c](1, j);
+        }
+        for (int i = 0; i < params.nx; ++i)
+        {
+            U[c](i, 0) = U[c](i, params.ny - 2);
+            U[c](i, params.ny - 1) = U[c](i, 1);
+        }
+    }
+}
+
+void step(Conservative &U, Parameters &params)
+{   
+    apply_periodic_bc(U, params);
+
+    Primitive Q = get_primitive(U, params);
     double dt = timestep(Q, params);
     params.dt = dt;
 
-    Conservative Fx = flux_x(Q, params);
-    Conservative Fy = flux_y(Q, params);
+    Conservative Fx = make_conservative(params.nx + 1, params.ny);
+    Conservative Fy = make_conservative(params.nx, params.ny + 1);
+
 
     for (int j = 1; j < params.ny - 1; ++j)
     {
         for (int i = 1; i < params.nx - 1; ++i)
         {
-            // reconstruct MUSCL-Hancock
-            // UL_face_x = reconstruct_left(F, i, j, 'x', params);
+            Cell ULx, URx;
+            reconstruct_cell_x(Q, i, j, ULx, URx);
+            Cell Fx_cell = riemann_hllc(ULx, URx, params, 0);
+            for (int c = 0; c < 4; ++c)
+            {
+                Fx[c](i, j) = Fx_cell[c];
+            }
+
+            Cell ULy, URy;
+            reconstruct_cell_y(Q, i, j, ULy, URy);
+            Cell Fy_cell = riemann_hllc(ULy, URy, params, 1);
+            for (int c = 0; c < 4; ++c)
+            {
+                Fy[c](i, j) = Fy_cell[c];
+            }
         }
     }
+
+    Conservative U_new = make_conservative(params.nx, params.ny);
+    double stepSize = dt / params.dx;
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            for (int c = 0; c < 4; ++c)
+            {
+                U_new[c](i, j) = U[c](i, j)
+                                - stepSize * (Fx[c](i + 1, j) - Fx[c](i, j))
+                                - stepSize * (Fy[c](i, j + 1) - Fy[c](i, j));
+            }
+        }
+    }
+    U = U_new;
 }
 
 Conservative initialize_shock(Parameters &params)
@@ -305,22 +488,25 @@ int main()
 {
     Parameters params;
     params.gamma = 1.4;
-    params.nx = 100;
-    params.ny = 100;
+    params.nghost = 1;
+
+    params.nx = 100 + 2 * params.nghost;
+    params.ny = 100 + 2 * params.nghost;
+    params.CFL = 0.5;
     params.dx = 0.01;
     params.dy = 0.01;
     params.dt = 0.0001;
     Conservative U = initialize_shock(params);
 
     double time = 0.0;
-    double t_end = 1.0;
+    double t_end = 10.0;
     double t_save = 0.01;
-    while (time < t_end)
-    {
+    while (true)
+    {   
+        printf("Time: %f\r\n", time);
         step(U, params);
         time += params.dt;
-        printf("Time: %f\r\n", time);
-
+    
         if (time > t_save)
         {
             Primitive Q = get_primitive(U, params);
