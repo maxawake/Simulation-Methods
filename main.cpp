@@ -523,7 +523,7 @@ Conservative initialize_shock(Parameters &params)
     {
         for (int i = 0; i < params.nx ; ++i)
         {
-            if (i < params.nx / 2)
+            if (j < params.ny / 2)
             {
                 Q[0] = 1.0;
                 Q[1] = 0.0;
