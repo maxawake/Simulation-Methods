@@ -133,9 +133,9 @@ Primitive get_primitive(const Conservative &U, Parameters &params)
             double rho = U[0](i, j);
             double u = U[1](i, j) / rho;
             double v = U[2](i, j) / rho;
-            double E = U[3](i, j);
-            double kinetic = 0.5 * rho * (u * u + v * v);
-            double p = (params.gamma - 1.0) * (E - kinetic);
+            double e_tot = U[3](i, j) / rho;
+            double e_therm = e_tot - 0.5 * (u * u + v * v);
+            double p = (params.gamma - 1.0) * rho * e_therm;
 
             Q[0](i, j) = rho;
             Q[1](i, j) = u;
@@ -145,7 +145,6 @@ Primitive get_primitive(const Conservative &U, Parameters &params)
     }
     return Q;
 }
-
 
 Cell get_conservative_cell(const Cell &Q, Parameters &params)
 {
@@ -163,9 +162,9 @@ Cell get_primitive_cell(const Cell &U, Parameters &params)
     double rho = U[0];
     double u = U[1] / rho;
     double v = U[2] / rho;
-    double E = U[3];
-    double kinetic = 0.5 * rho * (u * u + v * v);
-    double p = (params.gamma - 1.0) * (E - kinetic);
+    double e_tot = U[3] / rho;
+    double e_therm = e_tot - 0.5 * (u * u + v * v);
+    double p = (params.gamma - 1.0) * rho * e_therm;
 
     return {rho, u, v, p};
 }
@@ -177,7 +176,7 @@ Cell flux_x(const Cell &U, Parameters &params)
     double u = Q[1];
     double v = Q[2];
     double p = Q[3];
-    double E = p / (params.gamma - 1.0) + 0.5 * rho * (u * u + v * v);
+    double E = U[3];
 
     Cell F;
     F[0] = rho * u;
@@ -195,7 +194,7 @@ Cell flux_y(const Cell &U, Parameters &params)
     double u = Q[1];
     double v = Q[2];
     double p = Q[3];
-    double E = p / (params.gamma - 1.0) + 0.5 * rho * (u * u + v * v);
+    double E = U[3];
 
     Cell F;
     F[0] = rho * v;
@@ -207,7 +206,9 @@ Cell flux_y(const Cell &U, Parameters &params)
 
 double sound_speed(const Primitive &Q, int i, int j, const Parameters &params)
 {
-    return std::sqrt(params.gamma * Q[3](i, j) / Q[0](i, j));
+    double p = Q[3](i, j);
+    double rho = Q[0](i, j);
+    return std::sqrt(params.gamma * p / rho);
 }
 
 double timestep(const Primitive &Q, const Parameters &params)
@@ -283,7 +284,7 @@ Cell star_state(const Cell &U, Parameters &params, double S, double SM, int dire
     Cell Q = get_primitive_cell(U, params);
     Cell U_star = {0.0, 0.0, 0.0, 0.0};
     if (direction == 0)
-    {   
+    {
         double rho = Q[0];
         double u = Q[1];
         double v = Q[2];
@@ -298,7 +299,6 @@ Cell star_state(const Cell &U, Parameters &params, double S, double SM, int dire
         U_star[1] = momx;
         U_star[2] = momy;
         U_star[3] = E_star;
-    
     }
     else if (direction == 1)
     {
@@ -326,37 +326,42 @@ Cell riemann_hllc(
     Parameters &params,
     int direction)
 {
-    double rhoL = UL[0];
-    double uL = UL[1];
-    double vL = UL[2];
-    double pL = UL[3];
-    double EL = pL / (params.gamma - 1.0) + 0.5 * rhoL * (uL * uL + vL * vL);
+    Cell QL = get_primitive_cell(UL, params);
+    Cell QR = get_primitive_cell(UR, params);
+    double rhoL = QL[0];
+    double uL = QL[1];
+    double vL = QL[2];
+    double pL = QL[3];
+    double EL = UL[3];
 
-    double rhoR = UR[0];
-    double uR = UR[1];
-    double vR = UR[2];
-    double pR = UR[3];
-    double ER = pR / (params.gamma - 1.0) + 0.5 * rhoR * (uR * uR + vR * vR);
+    double rhoR = QR[0];
+    double uR = QR[1];
+    double vR = QR[2];
+    double pR = QR[3];
+    double ER = UR[3];
 
     double cL = std::sqrt(params.gamma * pL / rhoL);
     double cR = std::sqrt(params.gamma * pR / rhoR);
 
-    double SL, SR;
+    double SL, SM, SR;
+    Cell FL , FR;
     if (direction == 0)
     {
         SL = std::min(uL - cL, uR - cR);
         SR = std::max(uL + cL, uR + cR);
+        SM = (pR - pL + rhoL * uL * (SL - uL) - rhoR * uR * (SR - uR)) / (rhoL * (SL - uL) - rhoR * (SR - uR));
+        FL = flux_x(UL, params);
+        FR = flux_x(UR, params);
     }
     else
     {
         SL = std::min(vL - cL, vR - cR);
         SR = std::max(vL + cL, vR + cR);
+        SM = (pR - pL + rhoL * vL * (SL - vL) - rhoR * vR * (SR - vR)) / (rhoL * (SL - vL) - rhoR * (SR - vR));
+        FL = flux_y(UL, params);
+        FR = flux_y(UR, params);
     }
 
-    double SM = (pR - pL + rhoL * uL * (SL - uL) - rhoR * uR * (SR - uR)) / (rhoL * (SL - uL) - rhoR * (SR - uR));
-
-    Cell FL = flux_x(UL, params);
-    Cell FR = flux_x(UR, params);
 
     if (SL >= 0.0)
     {
@@ -371,7 +376,6 @@ Cell riemann_hllc(
             F_starL[c] = FL[c] + SL * (U_starL[c] - UL[c]);
         }
         return F_starL;
-      
     }
     if (SR > 0.0)
     {
@@ -404,7 +408,7 @@ void apply_periodic_bc(Conservative &U, Parameters &params)
 }
 
 void step(Conservative &U, Parameters &params)
-{   
+{
     apply_periodic_bc(U, params);
 
     Primitive Q = get_primitive(U, params);
@@ -413,7 +417,6 @@ void step(Conservative &U, Parameters &params)
 
     Conservative Fx = make_conservative(params.nx + 1, params.ny);
     Conservative Fy = make_conservative(params.nx, params.ny + 1);
-
 
     for (int j = 1; j < params.ny - 1; ++j)
     {
@@ -438,16 +441,15 @@ void step(Conservative &U, Parameters &params)
     }
 
     Conservative U_new = make_conservative(params.nx, params.ny);
-    double stepSize = dt / params.dx;
+    double dtdx = dt / params.dx;
+    double dtdy = dt / params.dy;
     for (int j = 1; j < params.ny - 1; ++j)
     {
         for (int i = 1; i < params.nx - 1; ++i)
         {
             for (int c = 0; c < 4; ++c)
             {
-                U_new[c](i, j) = U[c](i, j)
-                                - stepSize * (Fx[c](i + 1, j) - Fx[c](i, j))
-                                - stepSize * (Fy[c](i, j + 1) - Fy[c](i, j));
+                U_new[c](i, j) = U[c](i, j) - dtdx * (Fx[c](i + 1, j) - Fx[c](i, j)) - dtdy * (Fy[c](i, j + 1) - Fy[c](i, j));
             }
         }
     }
@@ -492,7 +494,7 @@ int main()
 
     params.nx = 100 + 2 * params.nghost;
     params.ny = 100 + 2 * params.nghost;
-    params.CFL = 0.5;
+    params.CFL = 0.1;
     params.dx = 0.01;
     params.dy = 0.01;
     params.dt = 0.0001;
@@ -502,11 +504,13 @@ int main()
     double t_end = 10.0;
     double t_save = 0.01;
     while (true)
-    {   
+    {
+        Primitive Q = get_primitive(U, params);
+        save_fluid_hdf5(Q, "fluid_0000.h5");
         printf("Time: %f\r\n", time);
         step(U, params);
         time += params.dt;
-    
+
         if (time > t_save)
         {
             Primitive Q = get_primitive(U, params);
