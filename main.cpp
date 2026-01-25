@@ -106,7 +106,7 @@ void load_fluid_hdf5(Primitive &U, const std::string &filename)
     read_field("rho", U[0]);
     read_field("u", U[1]);
     read_field("v", U[2]);
-    read_field("E", U[3]);
+    read_field("p", U[3]);
 
     H5Fclose(file);
 }
@@ -141,6 +141,7 @@ Primitive get_primitive(const Conservative &U, Parameters &params)
             Q[1](i, j) = u;
             Q[2](i, j) = v;
             Q[3](i, j) = p;
+
         }
     }
     return Q;
@@ -217,9 +218,9 @@ double timestep(const Primitive &Q, const Parameters &params)
     double min_dt = 1e-10;
 
     std::vector<double> speeds;
-    for (int j = 0; j < params.ny; ++j)
+    for (int j = 1; j < params.ny - 1; ++j)
     {
-        for (int i = 0; i < params.nx; ++i)
+        for (int i = 1; i < params.nx - 1; ++i)
         {
             double u = Q[1](i, j);
             double v = Q[2](i, j);
@@ -248,7 +249,7 @@ inline double mc_slope(double dL, double dR)
     return minmod(a, 2.0 * dR);
 }
 
-inline void reconstruct_cell_x(
+inline void reconstruct_x(
     const Primitive &U, int i, int j,
     Cell &UL, Cell &UR)
 {
@@ -263,7 +264,7 @@ inline void reconstruct_cell_x(
     }
 }
 
-inline void reconstruct_cell_y(
+inline void reconstruct_y(
     const Primitive &U, int i, int j,
     Cell &UL, Cell &UR)
 {
@@ -321,13 +322,13 @@ Cell star_state(const Cell &U, Parameters &params, double S, double SM, int dire
 }
 
 Cell riemann_hllc(
-    const Cell &UL,
-    const Cell &UR,
+    const Cell &QL,
+    const Cell &QR,
     Parameters &params,
     int direction)
 {
-    Cell QL = get_primitive_cell(UL, params);
-    Cell QR = get_primitive_cell(UR, params);
+    Cell UL = get_conservative_cell(QL, params);
+    Cell UR = get_conservative_cell(QR, params);
     double rhoL = QL[0];
     double uL = QL[1];
     double vL = QL[2];
@@ -344,7 +345,7 @@ Cell riemann_hllc(
     double cR = std::sqrt(params.gamma * pR / rhoR);
 
     double SL, SM, SR;
-    Cell FL , FR;
+    Cell FL, FR;
     if (direction == 0)
     {
         SL = std::min(uL - cL, uR - cR);
@@ -361,7 +362,6 @@ Cell riemann_hllc(
         FL = flux_y(UL, params);
         FR = flux_y(UR, params);
     }
-
 
     if (SL >= 0.0)
     {
@@ -407,9 +407,32 @@ void apply_periodic_bc(Conservative &U, Parameters &params)
     }
 }
 
+void apply_bc(Conservative &U, Parameters &p)
+{
+    int nx = p.nx, ny = p.ny;
+
+    for (int c = 0; c < 4; ++c)
+    {
+        // X transmissive
+        for (int j = 0; j < ny; ++j)
+        {
+            U[c](0, j)    = U[c](1, j);
+            U[c](nx-1, j) = U[c](nx-2, j);
+        }
+
+        // Y transmissive
+        for (int i = 0; i < nx; ++i)
+        {
+            U[c](i, 0)    = U[c](i, 1);
+            U[c](i, ny-1) = U[c](i, ny-2);
+        }
+    }
+}
+
 void step(Conservative &U, Parameters &params)
 {
-    apply_periodic_bc(U, params);
+    // apply_periodic_bc(U, params);
+    apply_bc(U, params);
 
     Primitive Q = get_primitive(U, params);
     double dt = timestep(Q, params);
@@ -418,27 +441,63 @@ void step(Conservative &U, Parameters &params)
     Conservative Fx = make_conservative(params.nx + 1, params.ny);
     Conservative Fy = make_conservative(params.nx, params.ny + 1);
 
+    Primitive ULx = make_primitive(params.nx, params.ny);
+    Primitive URx = make_primitive(params.nx, params.ny);
+    Primitive ULy = make_primitive(params.nx, params.ny);
+    Primitive URy = make_primitive(params.nx, params.ny);
+    ULx = Q;
+    URx = Q;
+    ULy = Q;
+    URy = Q;
+
     for (int j = 1; j < params.ny - 1; ++j)
-    {
         for (int i = 1; i < params.nx - 1; ++i)
         {
-            Cell ULx, URx;
-            reconstruct_cell_x(Q, i, j, ULx, URx);
-            Cell Fx_cell = riemann_hllc(ULx, URx, params, 0);
-            for (int c = 0; c < 4; ++c)
+            Cell UL, UR;
+
+            reconstruct_x(Q, i, j, UL, UR);
+            for (int c = 0; c < 4; c++)
             {
-                Fx[c](i, j) = Fx_cell[c];
+                ULx[c](i, j) = UL[c];
+                URx[c](i, j) = UR[c];
             }
 
-            Cell ULy, URy;
-            reconstruct_cell_y(Q, i, j, ULy, URy);
-            Cell Fy_cell = riemann_hllc(ULy, URy, params, 1);
-            for (int c = 0; c < 4; ++c)
+            reconstruct_y(Q, i, j, UL, UR);
+            for (int c = 0; c < 4; c++)
             {
-                Fy[c](i, j) = Fy_cell[c];
+                ULy[c](i, j) = UL[c];
+                URy[c](i, j) = UR[c];
             }
         }
-    }
+
+    for (int j = 1; j < params.ny - 1; ++j)
+        for (int i = 1; i < params.nx; ++i)
+        {
+            Cell UL_face, UR_face;
+            for (int c = 0; c < 4; c++)
+            {
+                UL_face[c] = URx[c](i - 1, j);
+                UR_face[c] = ULx[c](i, j);
+            }
+            Cell F = riemann_hllc(UL_face, UR_face, params, 0);
+            for (int c = 0; c < 4; c++)
+                Fx[c](i, j) = F[c];
+        }
+
+    // ---- Y faces ----
+    for (int j = 1; j < params.ny; ++j)
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            Cell UL_face, UR_face;
+            for (int c = 0; c < 4; c++)
+            {
+                UL_face[c] = URy[c](i, j - 1);
+                UR_face[c] = ULy[c](i, j);
+            }
+            Cell F = riemann_hllc(UL_face, UR_face, params, 1);
+            for (int c = 0; c < 4; c++)
+                Fy[c](i, j) = F[c];
+        }
 
     Conservative U_new = make_conservative(params.nx, params.ny);
     double dtdx = dt / params.dx;
@@ -459,28 +518,30 @@ void step(Conservative &U, Parameters &params)
 Conservative initialize_shock(Parameters &params)
 {
     Conservative U = make_conservative(params.nx, params.ny);
+    Cell Q = {0.0, 0.0, 0.0, 0.0};
     for (int j = 0; j < params.ny; ++j)
     {
-        for (int i = 0; i < params.nx; ++i)
+        for (int i = 0; i < params.nx ; ++i)
         {
             if (i < params.nx / 2)
             {
-                U[0](i, j) = 1.0;
-                U[1](i, j) = 0.0;
-                U[2](i, j) = 0.0;
-                double p = 1.0;
-                double E = p / (params.gamma - 1.0);
-                U[3](i, j) = E;
+                Q[0] = 1.0;
+                Q[1] = 0.0;
+                Q[2] = 0.0;
+                Q[3] = 1.0;
             }
             else
             {
-                U[0](i, j) = 0.125;
-                U[1](i, j) = 0.0;
-                U[2](i, j) = 0.0;
-                double p = 0.1;
-                double E = p / (params.gamma - 1.0);
-                U[3](i, j) = E;
+                Q[0] = 0.125;
+                Q[1] = 0.0;
+                Q[2] = 0.0;
+                Q[3] = 0.1;
             }
+            Cell U_cell = get_conservative_cell(Q, params);
+            U[0](i, j) = U_cell[0];
+            U[1](i, j) = U_cell[1];
+            U[2](i, j) = U_cell[2];
+            U[3](i, j) = U_cell[3];
         }
     }
     return U;
@@ -500,13 +561,14 @@ int main()
     params.dt = 0.0001;
     Conservative U = initialize_shock(params);
 
+    Primitive Q = get_primitive(U, params);
+    save_fluid_hdf5(Q, "initial.h5");
+
     double time = 0.0;
     double t_end = 10.0;
     double t_save = 0.01;
     while (true)
-    {
-        Primitive Q = get_primitive(U, params);
-        save_fluid_hdf5(Q, "fluid_0000.h5");
+    {        
         printf("Time: %f\r\n", time);
         step(U, params);
         time += params.dt;
