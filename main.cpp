@@ -123,6 +123,7 @@ struct Parameters
     double dy;
     double dt;
     double CFL;
+    double gy;
 };
 
 Primitive get_primitive(const Conservative &U, Parameters &params)
@@ -213,26 +214,21 @@ double sound_speed(const Primitive &Q, int i, int j, const Parameters &params)
     return std::sqrt(params.gamma * p / rho);
 }
 
-double timestep(const Primitive &Q, const Parameters &params)
+double timestep(const Primitive &Q, const Parameters &p)
 {
-    double max_dt = 0.1; // Safety factor
-    double min_dt = 1e-10;
-
-    std::vector<double> speeds;
-    for (int j = 1; j < params.ny - 1; ++j)
+    double inv_dt_max = 0.0;
+    for (int j = 1; j < p.ny - 1; ++j)
+    for (int i = 1; i < p.nx - 1; ++i)
     {
-        for (int i = 1; i < params.nx - 1; ++i)
-        {
-            double u = Q[1](i, j);
-            double v = Q[2](i, j);
-            double c = sound_speed(Q, i, j, params);
-
-            speeds.push_back(std::sqrt(u * u + v * v) + c);
-        }
+        double u = Q[1](i, j);
+        double v = Q[2](i, j);
+        double c = std::sqrt(p.gamma * Q[3](i, j) / Q[0](i, j));
+        double local = (std::abs(u) + c) / p.dx + (std::abs(v) + c) / p.dy;
+        inv_dt_max = std::max(inv_dt_max, local);
     }
-    double dt = params.CFL * std::min(params.dx, params.dy) / (*std::max_element(speeds.begin(), speeds.end()));
-    dt = std::min(dt, max_dt);
-    dt = std::max(dt, min_dt);
+    double dt = p.CFL / inv_dt_max;
+    dt = std::min(dt, 0.1);
+    dt = std::max(dt, 1e-10);
     return dt;
 }
 
@@ -549,27 +545,18 @@ void apply_bc_rt(Conservative &U, Parameters &p)
     }
 }
 
-void add_gravity(Conservative &U, const Primitive &Q, Parameters &params)
+void add_gravity(Conservative &U, double dt, double gy, int nx, int ny)
 {
-    double gx = 0.0;
-    double gy = -1.0; // downward gravity
-
-    for (int j = 1; j < params.ny - 1; ++j)
-    {
-        for (int i = 1; i < params.nx - 1; ++i)
+    for (int j = 1; j < ny - 1; ++j)
+        for (int i = 1; i < nx - 1; ++i)
         {
-            double rho = Q[0](i, j);
-            double u = Q[1](i, j);
-            double v = Q[2](i, j);
-
-            // Momentum source
-            U[1](i, j) += params.dt * rho * gx;
-            U[2](i, j) += params.dt * rho * gy;
-
-            // Energy source
-            U[3](i, j) += params.dt * rho * (u * gx + v * gy);
+            double rho = U[0](i, j);
+            double v = U[2](i, j) / rho;  // current velocity
+            
+            // momentum and energy together using current state
+            U[2](i, j) += rho * gy * dt;
+            U[3](i, j) += rho * gy * v * dt + 0.5 * rho * gy * gy * dt * dt;
         }
-    }
 }
 
 void step(Conservative &U, Parameters &params)
@@ -578,17 +565,17 @@ void step(Conservative &U, Parameters &params)
     double dt = timestep(Q, params);
     params.dt = dt;
 
+    // add_gravity(U, 0.5 * dt, params.gy, params.nx, params.ny); // half-step gravity update
+    // Primitive Q = get_primitive(U, params);  // recompute after half-step source
+
+
     Conservative Fx = make_conservative(params.nx + 1, params.ny);
     Conservative Fy = make_conservative(params.nx, params.ny + 1);
 
-    Primitive ULx = make_primitive(params.nx, params.ny);
-    Primitive URx = make_primitive(params.nx, params.ny);
-    Primitive ULy = make_primitive(params.nx, params.ny);
-    Primitive URy = make_primitive(params.nx, params.ny);
-    ULx = Q;
-    URx = Q;
-    ULy = Q;
-    URy = Q;
+    Primitive ULx = Q;
+    Primitive URx = Q;
+    Primitive ULy = Q;
+    Primitive URy = Q;
 
     for (int j = 1; j < params.ny - 1; ++j)
         for (int i = 1; i < params.nx - 1; ++i)
@@ -653,10 +640,10 @@ void step(Conservative &U, Parameters &params)
         }
     }
 
-    Primitive Q_new = get_primitive(U_new, params);
-    add_gravity(U_new, Q_new, params);
+    add_gravity(U_new, dt, params.gy, params.nx, params.ny); 
 
     U = U_new;
+
 }
 
 Conservative initialize_rayleigh_taylor(Parameters &params)
@@ -768,16 +755,18 @@ Conservative initialize_shock(Parameters &params)
 
 int main()
 {
+    double Length = 1.0;
     Parameters params;
     params.gamma = 1.4;
     params.nghost = 1;
 
-    params.nx = 258 + 2 * params.nghost;
-    params.ny = 258 + 2 * params.nghost;
-    params.CFL = 0.1;
-    params.dx = 0.01;
-    params.dy = 0.01;
+    params.nx = 256 + 2 * params.nghost;
+    params.ny = 256 + 2 * params.nghost;
+    params.CFL = 0.2;
+    params.dx = Length / (params.nx - 2 * params.nghost);
+    params.dy = Length / (params.ny - 2 * params.nghost);
     params.dt = 0.0001;
+    params.gy = -1.0; // gravity in negative y direction
     // Conservative U = initialize_shock(params);
 
     BCConfig bc;
