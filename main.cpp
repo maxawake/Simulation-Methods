@@ -767,8 +767,8 @@ int main()
     params.gamma = 1.4;
     params.nghost = 1;
 
-    params.nx = 256 + 2 * params.nghost;
-    params.ny = 256 + 2 * params.nghost;
+    params.nx = 1024 + 2 * params.nghost;
+    params.ny = 1024 + 2 * params.nghost;
     params.CFL = 0.2;
     params.dx = Length / (params.nx - 2 * params.nghost);
     params.dy = Length / (params.ny - 2 * params.nghost);

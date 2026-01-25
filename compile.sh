@@ -1,1 +1,1 @@
-g++ -O3 -march=native -ffast-math -funroll-loops main.cpp -lhdf5 -o main && ./main
+mpicxx -O3 -march=native -ffast-math -funroll-loops main_mpi.cpp -lhdf5 -o main && mpirun -np 16 ./main
