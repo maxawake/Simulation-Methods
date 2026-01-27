@@ -6,10 +6,16 @@
 #include "riemann.h"
 #include "timestep.h"
 
-void add_gravity(Conservative &U, double dt, double gy, int nx, int ny)
+void add_gravity(Conservative &U, double dt, double gy, const Parameters &params)
 {
-    for (int j = 1; j < ny - 1; ++j)
-        for (int i = 1; i < nx - 1; ++i)
+    const int ng = params.nghost;
+    const int i0 = ng;
+    const int i1 = ng + params.nx_local;
+    const int j0 = ng;
+    const int j1 = ng + params.ny_local;
+    
+    for (int j = j0; j < j1; ++j)
+        for (int i = i0; i < i1; ++i)
         {
             double rho = U[0](i, j);
             double my_old = U[2](i, j);
@@ -109,14 +115,14 @@ void advance_rk3(Conservative &U, Parameters &params, BCConfig bc)
     compute_rhs_flux(U0, params, rhs);
     U1 = U0;
     axpy(U1, rhs, dt, params);
-    add_gravity(U1, dt, params.gy, params.nx, params.ny);
+    add_gravity(U1, dt, params.gy, params);
     apply_bc(U1, params, bc);
 
     // Stage 2: U2 = 3/4 U0 + 1/4 (U1 + dt L(U1))
     compute_rhs_flux(U1, params, rhs);
     tmp = U1;
     axpy(tmp, rhs, dt, params);
-    add_gravity(tmp, dt, params.gy, params.nx, params.ny);
+    add_gravity(tmp, dt, params.gy, params);
     lincomb(U2, U0, 0.75, tmp, 0.25, params);
     apply_bc(U2, params, bc);
 
@@ -124,7 +130,7 @@ void advance_rk3(Conservative &U, Parameters &params, BCConfig bc)
     compute_rhs_flux(U2, params, rhs);
     tmp = U2;
     axpy(tmp, rhs, dt, params);
-    add_gravity(tmp, dt, params.gy, params.nx, params.ny);
+    add_gravity(tmp, dt, params.gy, params);
     lincomb(U, U0, 1.0 / 3.0, tmp, 2.0 / 3.0, params);
     apply_bc(U, params, bc);
 }

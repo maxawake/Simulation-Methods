@@ -9,11 +9,14 @@ double timestep(const Primitive &Q, const Parameters &p)
 {
     double inv_dt_max = 0.0;
 
-    // Only local interior in y contributes: j = nghost .. nghost+ny_local-1
+    // Local interior: i = nghost .. nghost+nx_local-1, j = nghost .. nghost+ny_local-1
+    const int i0 = p.nghost;
+    const int i1 = p.nghost + p.nx_local; // exclusive
     const int j0 = p.nghost;
     const int j1 = p.nghost + p.ny_local; // exclusive
+    
     for (int j = j0; j < j1; ++j)
-        for (int i = p.nghost; i < p.nx - p.nghost; ++i)
+        for (int i = i0; i < i1; ++i)
         {
             double u = Q[1](i, j);
             double v = Q[2](i, j);
@@ -23,7 +26,7 @@ double timestep(const Primitive &Q, const Parameters &p)
         }
 
     double inv_dt_max_global = 0.0;
-    mpi_check(MPI_Allreduce(&inv_dt_max, &inv_dt_max_global, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD),
+    mpi_check(MPI_Allreduce(&inv_dt_max, &inv_dt_max_global, 1, MPI_DOUBLE, MPI_MAX, p.cart_comm),
               "MPI_Allreduce(inv_dt_max)");
 
     double dt = p.CFL / inv_dt_max_global;

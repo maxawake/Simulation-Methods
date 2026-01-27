@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <vector>
+#include <algorithm>
 #include <hdf5.h>
 #include <string>
 #include <stdexcept>
@@ -83,97 +84,174 @@ static inline void mpi_check(int err, const char *where)
 
 void save_fluid_hdf5_parallel(const Primitive &U, const std::string &filename, const Parameters &params)
 {
-    const int nx_interior = params.nx - 2 * params.nghost;
+    // For 2D decomposition, we gather all local interior data to rank 0
+    // Each rank has nx_local x ny_local interior cells
+    
+    const int nx_local = params.nx_local;
     const int ny_local = params.ny_local;
-
-    // Gather ny_local from all ranks on root
-    std::vector<int> ny_locals;
-    if (params.rank == 0)
-        ny_locals.resize(params.nprocs);
-
-    mpi_check(MPI_Gather(&ny_local, 1, MPI_INT,
-                         (params.rank == 0 ? ny_locals.data() : nullptr), 1, MPI_INT,
-                         0, MPI_COMM_WORLD),
-              "MPI_Gather(ny_local)");
-
-    // Root computes recvcounts, displacements, and global interior height
-    std::vector<int> recvcounts, displs;
-    int ny_global_interior = 0;
-
+    const int ng = params.nghost;
+    
+    // Gather topology information on root
+    std::vector<int> all_nx_local, all_ny_local;
+    std::vector<int> all_i_start, all_j_start;
+    std::vector<int> all_rank_x, all_rank_y;
+    
     if (params.rank == 0)
     {
-        recvcounts.resize(params.nprocs);
-        displs.resize(params.nprocs);
-
-        displs[0] = 0;
+        all_nx_local.resize(params.nprocs);
+        all_ny_local.resize(params.nprocs);
+        all_i_start.resize(params.nprocs);
+        all_j_start.resize(params.nprocs);
+        all_rank_x.resize(params.nprocs);
+        all_rank_y.resize(params.nprocs);
+    }
+    
+    mpi_check(MPI_Gather(&nx_local, 1, MPI_INT,
+                         (params.rank == 0 ? all_nx_local.data() : nullptr), 1, MPI_INT,
+                         0, params.cart_comm),
+              "MPI_Gather(nx_local)");
+    mpi_check(MPI_Gather(&ny_local, 1, MPI_INT,
+                         (params.rank == 0 ? all_ny_local.data() : nullptr), 1, MPI_INT,
+                         0, params.cart_comm),
+              "MPI_Gather(ny_local)");
+    mpi_check(MPI_Gather(&params.i_start, 1, MPI_INT,
+                         (params.rank == 0 ? all_i_start.data() : nullptr), 1, MPI_INT,
+                         0, params.cart_comm),
+              "MPI_Gather(i_start)");
+    mpi_check(MPI_Gather(&params.j_start, 1, MPI_INT,
+                         (params.rank == 0 ? all_j_start.data() : nullptr), 1, MPI_INT,
+                         0, params.cart_comm),
+              "MPI_Gather(j_start)");
+    mpi_check(MPI_Gather(&params.rank_x, 1, MPI_INT,
+                         (params.rank == 0 ? all_rank_x.data() : nullptr), 1, MPI_INT,
+                         0, params.cart_comm),
+              "MPI_Gather(rank_x)");
+    mpi_check(MPI_Gather(&params.rank_y, 1, MPI_INT,
+                         (params.rank == 0 ? all_rank_y.data() : nullptr), 1, MPI_INT,
+                         0, params.cart_comm),
+              "MPI_Gather(rank_y)");
+    
+    // Compute global interior dimensions on root
+    int nx_global_interior = 0;
+    int ny_global_interior = 0;
+    
+    if (params.rank == 0)
+    {
         for (int r = 0; r < params.nprocs; ++r)
         {
-            recvcounts[r] = ny_locals[r] * nx_interior;
-            if (r > 0)
-                displs[r] = displs[r - 1] + recvcounts[r - 1];
-            ny_global_interior += ny_locals[r];
+            nx_global_interior = std::max(nx_global_interior, all_i_start[r] + all_nx_local[r] - ng);
+            ny_global_interior = std::max(ny_global_interior, all_j_start[r] + all_ny_local[r] - ng);
         }
     }
-
-    // Local interior buffer (packed contiguous, row-major)
-    std::vector<double> local_interior((size_t)ny_local * (size_t)nx_interior);
-
+    
+    // Pack local interior data
+    std::vector<double> local_interior((size_t)nx_local * (size_t)ny_local);
+    
     auto gather_field = [&](const Grid2D<double> &G, std::vector<double> &global_buf)
     {
-        // Extract interior cells (skip ghost cells in both dimensions)
+        // Pack local interior cells (row-major)
         for (int j = 0; j < ny_local; ++j)
-            for (int i = 0; i < nx_interior; ++i)
-                local_interior[(size_t)j * (size_t)nx_interior + (size_t)i] =
-                    G(i + params.nghost, j + params.nghost);
-
-        mpi_check(MPI_Gatherv(local_interior.data(),
-                              (int)local_interior.size(), MPI_DOUBLE,
-                              (params.rank == 0 ? global_buf.data() : nullptr),
+            for (int i = 0; i < nx_local; ++i)
+                local_interior[(size_t)j * (size_t)nx_local + (size_t)i] =
+                    G(i + ng, j + ng);
+        
+        // Use MPI_Gatherv with computed recvcounts and displs
+        std::vector<int> recvcounts, displs;
+        if (params.rank == 0)
+        {
+            recvcounts.resize(params.nprocs);
+            displs.resize(params.nprocs);
+            
+            int offset = 0;
+            for (int r = 0; r < params.nprocs; ++r)
+            {
+                recvcounts[r] = all_nx_local[r] * all_ny_local[r];
+                displs[r] = offset;
+                offset += recvcounts[r];
+            }
+        }
+        
+        // Temporary receive buffer on root (will be re-arranged)
+        std::vector<double> recv_buf;
+        if (params.rank == 0)
+        {
+            int total_count = 0;
+            for (int r = 0; r < params.nprocs; ++r)
+                total_count += recvcounts[r];
+            recv_buf.resize(total_count);
+        }
+        
+        mpi_check(MPI_Gatherv(local_interior.data(), (int)local_interior.size(), MPI_DOUBLE,
+                              (params.rank == 0 ? recv_buf.data() : nullptr),
                               (params.rank == 0 ? recvcounts.data() : nullptr),
                               (params.rank == 0 ? displs.data() : nullptr),
-                              MPI_DOUBLE, 0, MPI_COMM_WORLD),
+                              MPI_DOUBLE, 0, params.cart_comm),
                   "MPI_Gatherv(field)");
+        
+        // Root re-arranges data into global grid
+        if (params.rank == 0)
+        {
+            for (int r = 0; r < params.nprocs; ++r)
+            {
+                int i_offset = all_i_start[r] - ng;  // offset in global grid
+                int j_offset = all_j_start[r] - ng;
+                
+                for (int jj = 0; jj < all_ny_local[r]; ++jj)
+                {
+                    for (int ii = 0; ii < all_nx_local[r]; ++ii)
+                    {
+                        int global_i = i_offset + ii;
+                        int global_j = j_offset + jj;
+                        
+                        double val = recv_buf[displs[r] + jj * all_nx_local[r] + ii];
+                        global_buf[(size_t)global_j * (size_t)nx_global_interior + (size_t)global_i] = val;
+                    }
+                }
+            }
+        }
     };
-
+    
     std::vector<double> global_rho, global_u, global_v, global_p;
     if (params.rank == 0)
     {
-        global_rho.resize((size_t)ny_global_interior * (size_t)nx_interior);
-        global_u.resize((size_t)ny_global_interior * (size_t)nx_interior);
-        global_v.resize((size_t)ny_global_interior * (size_t)nx_interior);
-        global_p.resize((size_t)ny_global_interior * (size_t)nx_interior);
+        size_t total_size = (size_t)ny_global_interior * (size_t)nx_global_interior;
+        global_rho.resize(total_size);
+        global_u.resize(total_size);
+        global_v.resize(total_size);
+        global_p.resize(total_size);
     }
-
+    
     gather_field(U[0], global_rho);
     gather_field(U[1], global_u);
     gather_field(U[2], global_v);
     gather_field(U[3], global_p);
-
+    
+    // Write HDF5 file on root
     if (params.rank == 0)
     {
         hid_t file = H5Fcreate(filename.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
         if (file < 0)
             throw std::runtime_error("H5Fcreate failed for " + filename);
-
-        hsize_t dims[2] = {(hsize_t)ny_global_interior, (hsize_t)nx_interior};
+        
+        hsize_t dims[2] = {(hsize_t)ny_global_interior, (hsize_t)nx_global_interior};
         hid_t space = H5Screate_simple(2, dims, NULL);
-
+        
         auto write_field = [&](const char *name, const std::vector<double> &data)
         {
             hid_t dset = H5Dcreate(file, name, H5T_NATIVE_DOUBLE, space,
                                    H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
             if (dset < 0)
                 throw std::runtime_error(std::string("H5Dcreate failed: ") + name);
-
+            
             H5Dwrite(dset, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, data.data());
             H5Dclose(dset);
         };
-
+        
         write_field("rho", global_rho);
         write_field("u", global_u);
         write_field("v", global_v);
         write_field("p", global_p);
-
+        
         H5Sclose(space);
         H5Fclose(file);
     }

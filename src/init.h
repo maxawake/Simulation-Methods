@@ -9,13 +9,13 @@ Conservative initialize_riemann_2d(Parameters &params)
 {
     Conservative U = make_conservative(params.nx, params.ny);
 
-    const double Lx = (params.nx - 2 * params.nghost) * params.dx;
+    const double Lx = params.Length;  // Global domain length
     const double Ly = params.Length;
 
     // Choose an off-center split location.
     // Example: fx=0.35, fy=0.60 means the cross is not in the middle.
-    const double fx = 0.35;
-    const double fy = 0.60;
+    const double fx = 0.5;
+    const double fy = 0.5;
     const double x_split = -0.5 * Lx + fx * Lx;
     const double y_split = -0.5 * Ly + fy * Ly;
 
@@ -34,7 +34,10 @@ Conservative initialize_riemann_2d(Parameters &params)
     std::vector<double> y(params.ny);
 
     for (int i = 0; i < params.nx; ++i)
-        x[i] = (i - params.nghost) * params.dx - 0.5 * Lx;
+    {
+        int i_global = params.i_start + (i - params.nghost);
+        x[i] = i_global * params.dx - 0.5 * Lx;
+    }
 
     for (int j = 0; j < params.ny; ++j)
     {
@@ -80,7 +83,7 @@ Conservative initialize_sedov_taylor(Parameters &params)
 
     const double gamma = params.gamma;
 
-    const double Lx = (params.nx - 2 * params.nghost) * params.dx;
+    const double Lx = params.Length;  // Global domain length
     const double Ly = params.Length;
 
     // Coordinates
@@ -88,7 +91,10 @@ Conservative initialize_sedov_taylor(Parameters &params)
     std::vector<double> y(params.ny);
 
     for (int i = 0; i < params.nx; ++i)
-        x[i] = (i - params.nghost) * params.dx - 0.5 * Lx;
+    {
+        int i_global = params.i_start + (i - params.nghost);
+        x[i] = i_global * params.dx - 0.5 * Lx;
+    }
 
     for (int j = 0; j < params.ny; ++j)
     {
@@ -167,7 +173,7 @@ Conservative initialize_rayleigh_taylor(Parameters &params)
     const double h = 0.001; // interface_thickness
     const double y0 = 0.0;
 
-    const double Lx = (params.nx - 2 * params.nghost) * params.dx;
+    const double Lx = params.Length;  // Global domain length
     const double Ly = params.Length;
 
     // Gravity component in y used by your solver (typically negative)
@@ -178,7 +184,10 @@ Conservative initialize_rayleigh_taylor(Parameters &params)
     std::vector<double> y(params.ny);
 
     for (int i = 0; i < params.nx; ++i)
-        x[i] = (i - params.nghost) * params.dx - 0.5 * Lx;
+    {
+        int i_global = params.i_start + (i - params.nghost);
+        x[i] = i_global * params.dx - 0.5 * Lx;
+    }
 
     for (int j = 0; j < params.ny; ++j)
     {

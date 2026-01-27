@@ -14,6 +14,7 @@
 #include "grid.h"
 #include "serialization.h"
 #include "parameters.h"
+#include "topology.h"
 #include "fluid.h"
 #include "init.h"
 #include "boundaries.h"
@@ -27,9 +28,14 @@ int main(int argc, char **argv)
     MPI_Init(&argc, &argv);
 
     Parameters params;
-    MPI_Comm_rank(MPI_COMM_WORLD, &params.rank);
-    MPI_Comm_size(MPI_COMM_WORLD, &params.nprocs);
+    
+    // Get basic MPI info first
+    int rank_world, nprocs_world;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank_world);
+    MPI_Comm_size(MPI_COMM_WORLD, &nprocs_world);
+    params.nprocs = nprocs_world;
 
+    // Physical and numerical parameters
     params.Length = 1.0;
     params.gamma = 1.4;
     params.nghost = 3;
@@ -37,45 +43,21 @@ int main(int argc, char **argv)
     params.dt = 0.0001;
     params.gy = -1.0;
 
-    // Global domain size including ghost layers
-    int nx_global = 1024 + 2 * params.nghost;
-    int ny_global = 1024 + 2 * params.nghost;
+    // Global domain size (interior cells only, will add ghosts later)
+    int nx_global_interior = 1024;
+    int ny_global_interior = 1024;
+    
+    int nx_global = nx_global_interior + 2 * params.nghost;
+    int ny_global = ny_global_interior + 2 * params.nghost;
 
-    // Decomposition in y for interior only
-    int ny_interior_global = ny_global - 2 * params.nghost;
+    // Set grid spacing based on global interior dimensions
+    params.dx = params.Length / nx_global_interior;
+    params.dy = params.Length / ny_global_interior;
 
-    params.ny_local = ny_interior_global / params.nprocs;
-    int remainder = ny_interior_global % params.nprocs;
-    if (params.rank < remainder)
-        params.ny_local++;
+    // Initialize 2D Cartesian topology and compute local extents
+    initialize_cartesian_topology(params, nx_global, ny_global);
 
-    // Global starting index of first interior cell for this rank
-    params.j_start = params.nghost;
-    for (int r = 0; r < params.rank; r++)
-    {
-        int ny_r = ny_interior_global / params.nprocs;
-        if (r < remainder)
-            ny_r++;
-        params.j_start += ny_r;
-    }
-    params.j_end = params.j_start + params.ny_local;
-
-    // Local grid sizes including ghosts
-    params.nx = nx_global;
-    params.ny = params.ny_local + 2 * params.nghost;
-
-    params.dx = params.Length / (nx_global - 2 * params.nghost);
-    params.dy = params.Length / (ny_interior_global);
-
-    if (params.rank == 0)
-    {
-        std::printf("MPI Configuration:\n");
-        std::printf("  Number of processes: %d\n", params.nprocs);
-        std::printf("  Global interior grid: %d x %d\n", nx_global - 2 * params.nghost, ny_interior_global);
-    }
-    std::printf("Rank %d: local interior ny=%d, local grid=%d x %d, j_start=%d\n",
-                params.rank, params.ny_local, params.nx, params.ny, params.j_start);
-
+    // Initialize the problem
     Conservative U = initialize_riemann_2d(params);
     //Conservative U = initialize_sedov_taylor(params);
     // Conservative U = initialize_rayleigh_taylor(params);
