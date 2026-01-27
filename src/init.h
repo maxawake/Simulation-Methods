@@ -14,8 +14,8 @@ Conservative initialize_riemann_2d(Parameters &params)
 
     // Choose an off-center split location.
     // Example: fx=0.35, fy=0.60 means the cross is not in the middle.
-    const double fx = 0.5;
-    const double fy = 0.5;
+    const double fx = 0.75;
+    const double fy = 0.75;
     const double x_split = -0.5 * Lx + fx * Lx;
     const double y_split = -0.5 * Ly + fy * Ly;
 
