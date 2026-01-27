@@ -10,7 +10,7 @@
 #include "solver.h"
 #include "timestep.h"
 
-void run_simulation(Conservative &U, Parameters &params)
+void run_simulation(Conservative &U, Parameters &params, BCConfig bc)
 {
     double time = 0.0;
     double t_end = params.t_end;
@@ -22,12 +22,12 @@ void run_simulation(Conservative &U, Parameters &params)
     printf("--- Starting simulation ---\n");
     while (time < t_end)
     {
-        apply_bc_rt(U, params);
+        apply_bc(U, params, bc);
 
         if (params.rank == 0)
             std::printf("Time: %.6f\n", time);
 
-        advance_rk3(U, params);
+        advance_rk3(U, params, bc);
         time += params.dt;
 
         if (time > t_save)

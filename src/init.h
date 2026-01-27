@@ -4,6 +4,156 @@
 #include "parameters.h"
 #include "fluid.h"
 
+
+Conservative initialize_riemann_2d(Parameters &params)
+{
+    Conservative U = make_conservative(params.nx, params.ny);
+
+    const double Lx = (params.nx - 2 * params.nghost) * params.dx;
+    const double Ly = params.Length;
+
+    // Choose an off-center split location.
+    // Example: fx=0.35, fy=0.60 means the cross is not in the middle.
+    const double fx = 0.35;
+    const double fy = 0.60;
+    const double x_split = -0.5 * Lx + fx * Lx;
+    const double y_split = -0.5 * Ly + fy * Ly;
+
+    // Liska–Wendroff Case 3 (Table 4.3): (rho, u, v, p)
+    // Upper-left (x < x_split, y >= y_split)
+    Cell Q_UL = {0.5323, 1.206, 0.0,   0.3};
+    // Upper-right (x >= x_split, y >= y_split)
+    Cell Q_UR = {1.5,    0.0,   0.0,   1.5};
+    // Lower-left (x < x_split, y < y_split)
+    Cell Q_LL = {0.138,  1.206, 1.206, 0.029};
+    // Lower-right (x >= x_split, y < y_split)
+    Cell Q_LR = {0.5323, 0.0,   1.206, 0.3};
+
+    // Coordinates (same style as your code)
+    std::vector<double> x(params.nx);
+    std::vector<double> y(params.ny);
+
+    for (int i = 0; i < params.nx; ++i)
+        x[i] = (i - params.nghost) * params.dx - 0.5 * Lx;
+
+    for (int j = 0; j < params.ny; ++j)
+    {
+        int j_global = params.j_start + (j - params.nghost);
+        y[j] = (j_global + 0.5) * params.dy - 0.5 * Ly;
+    }
+
+    // Fill four zones
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            const double X = x[i];
+            const double Y = y[j];
+
+            Cell Q;
+            if (Y >= y_split)
+            {
+                Q = (X < x_split) ? Q_UL : Q_UR;
+            }
+            else
+            {
+                Q = (X < x_split) ? Q_LL : Q_LR;
+            }
+
+            Cell Uc = get_conservative_cell(Q, params);
+            for (int c = 0; c < 4; ++c)
+                U[c](i, j) = Uc[c];
+        }
+    }
+
+    return U;
+}
+
+Conservative initialize_sedov_taylor(Parameters &params)
+{
+    Conservative U = make_conservative(params.nx, params.ny);
+
+    const double rho0 = 1.0;     // ambient density
+    const double p0   = 1.0e-5;  // ambient pressure (small)
+    const double E0   = 1.0;     // total explosion energy
+    const double r0   = 2.0 * params.dx; // deposition radius
+
+    const double gamma = params.gamma;
+
+    const double Lx = (params.nx - 2 * params.nghost) * params.dx;
+    const double Ly = params.Length;
+
+    // Coordinates
+    std::vector<double> x(params.nx);
+    std::vector<double> y(params.ny);
+
+    for (int i = 0; i < params.nx; ++i)
+        x[i] = (i - params.nghost) * params.dx - 0.5 * Lx;
+
+    for (int j = 0; j < params.ny; ++j)
+    {
+        int j_global = params.j_start + (j - params.nghost);
+        y[j] = (j_global + 0.5) * params.dy - 0.5 * Ly;
+    }
+
+    Grid2D<double> rho(params.nx, params.ny);
+    Grid2D<double> p(params.nx, params.ny);
+
+    // Initialize uniform background
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            rho(i, j) = rho0;
+            p(i, j)   = p0;
+        }
+    }
+
+    // Compute total volume of injection region (2D disk)
+    double V = M_PI * r0 * r0;
+
+    // Energy density added in injection region
+    double e_inj = E0 / V;
+
+    // Deposit explosion energy as pressure
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            double X = x[i];
+            double Y = y[j];
+            double r = std::sqrt(X * X + Y * Y);
+
+            if (r < r0)
+            {
+                // Convert energy density to pressure: e = p / (gamma - 1)
+                double p_explosion = (gamma - 1.0) * e_inj;
+                p(i, j) += p_explosion;
+            }
+        }
+    }
+
+    // Convert to conservative variables
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            double u = 0.0;
+            double v = 0.0;
+
+            Cell Qcell = {rho(i, j), u, v, p(i, j)};
+            Cell Uc = get_conservative_cell(Qcell, params);
+
+            for (int c = 0; c < 4; ++c)
+                U[c](i, j) = Uc[c];
+        }
+    }
+
+    return U;
+}
+
+
+
 Conservative initialize_rayleigh_taylor(Parameters &params)
 {
     Conservative U = make_conservative(params.nx, params.ny);

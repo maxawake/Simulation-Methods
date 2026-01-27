@@ -76,8 +76,17 @@ int main(int argc, char **argv)
     std::printf("Rank %d: local interior ny=%d, local grid=%d x %d, j_start=%d\n",
                 params.rank, params.ny_local, params.nx, params.ny, params.j_start);
 
-    Conservative U = initialize_rayleigh_taylor(params);
-    apply_bc_rt(U, params);
+    Conservative U = initialize_riemann_2d(params);
+    //Conservative U = initialize_sedov_taylor(params);
+    // Conservative U = initialize_rayleigh_taylor(params);
+
+    BCConfig bc;
+    bc.left = BC_TRANSMISSIVE;
+    bc.right = BC_TRANSMISSIVE;
+    bc.bottom = BC_TRANSMISSIVE;
+    bc.top = BC_TRANSMISSIVE;
+
+    apply_bc(U, params, bc);
 
     // Save initial condition (gather on root)
     {
@@ -85,10 +94,10 @@ int main(int argc, char **argv)
         save_fluid_hdf5_parallel(Q, "initial.h5", params);
     }
 
-    params.t_end = 30.0;
-    params.t_every = 0.05;
+    params.t_end = 1.0;
+    params.t_every = 0.01;
 
-    run_simulation(U, params);
+    run_simulation(U, params, bc);
 
     MPI_Finalize();
     return 0;

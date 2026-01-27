@@ -92,7 +92,7 @@ void lincomb(Conservative &Z, const Conservative &A, double a,
                 Z[c](i, j) = a * A[c](i, j) + b * B[c](i, j);
 }
 
-void advance_rk3(Conservative &U, Parameters &params)
+void advance_rk3(Conservative &U, Parameters &params, BCConfig bc)
 {
     Primitive Q = get_primitive(U, params);
     double dt = timestep(Q, params);
@@ -110,7 +110,7 @@ void advance_rk3(Conservative &U, Parameters &params)
     U1 = U0;
     axpy(U1, rhs, dt, params);
     add_gravity(U1, dt, params.gy, params.nx, params.ny);
-    apply_bc_rt(U1, params);
+    apply_bc(U1, params, bc);
 
     // Stage 2: U2 = 3/4 U0 + 1/4 (U1 + dt L(U1))
     compute_rhs_flux(U1, params, rhs);
@@ -118,7 +118,7 @@ void advance_rk3(Conservative &U, Parameters &params)
     axpy(tmp, rhs, dt, params);
     add_gravity(tmp, dt, params.gy, params.nx, params.ny);
     lincomb(U2, U0, 0.75, tmp, 0.25, params);
-    apply_bc_rt(U2, params);
+    apply_bc(U2, params, bc);
 
     // Stage 3: U = 1/3 U0 + 2/3 (U2 + dt L(U2))
     compute_rhs_flux(U2, params, rhs);
@@ -126,11 +126,11 @@ void advance_rk3(Conservative &U, Parameters &params)
     axpy(tmp, rhs, dt, params);
     add_gravity(tmp, dt, params.gy, params.nx, params.ny);
     lincomb(U, U0, 1.0 / 3.0, tmp, 2.0 / 3.0, params);
-    apply_bc_rt(U, params);
+    apply_bc(U, params, bc);
 }
 
 // Keep original name used by your loop style if desired
-void step(Conservative &U, Parameters &params)
+void step(Conservative &U, Parameters &params, BCConfig bc)
 {
-    advance_rk3(U, params);
+    advance_rk3(U, params, bc);
 }
