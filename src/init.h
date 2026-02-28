@@ -158,7 +158,102 @@ Conservative initialize_sedov_taylor(Parameters &params)
     return U;
 }
 
+Conservative initialize_anisotropic_sedov_taylor(Parameters &params)
+{
+    Conservative U = make_conservative(params.nx, params.ny);
 
+    const double rho_halo = 0.1;     // background halo density
+    const double rho0     = 10.0;     // disk component 1 amplitude
+    const double rho1     = 100.0;     // disk component 2 amplitude
+
+    const double H0 = 0.05;          // scale height 1
+    const double H1 = 0.01;          // scale height 2
+
+    const double p0   = 1.0e-2;      // ambient pressure
+    const double E0   = 10.0;         // explosion energy
+    const double r0   = 2.0 * params.dx;
+
+    const double gamma = params.gamma;
+
+    const double Lx = params.Length;
+    const double Ly = params.Length;
+
+    std::vector<double> x(params.nx);
+    std::vector<double> y(params.ny);
+
+    for (int i = 0; i < params.nx; ++i)
+    {
+        int i_global = params.i_start + (i - params.nghost);
+        x[i] = i_global * params.dx - 0.5 * Lx;
+    }
+
+    for (int j = 0; j < params.ny; ++j)
+    {
+        int j_global = params.j_start + (j - params.nghost);
+        y[j] = (j_global + 0.5) * params.dy - 0.5 * Ly;
+    }
+
+    Grid2D<double> rho(params.nx, params.ny);
+    Grid2D<double> p(params.nx, params.ny);
+
+    auto sech2 = [](double z)
+    {
+        double c = std::cosh(z);
+        return 1.0 / (c * c);
+    };
+
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            double Y = y[j];
+
+            double rho_disk =
+                rho_halo
+                + rho0 * sech2(Y / H0)
+                + rho1 * sech2(Y / H1);
+
+            rho(i, j) = rho_disk;
+            p(i, j)   = p0;
+        }
+    }
+
+    double V = M_PI * r0 * r0;
+    double e_inj = E0 / V;
+
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            double X = x[i];
+            double Y = y[j];
+            double r = std::sqrt(X * X + Y * Y);
+
+            if (r < r0)
+            {
+                double p_explosion = (gamma - 1.0) * e_inj;
+                p(i, j) += p_explosion;
+            }
+        }
+    }
+
+    for (int j = 1; j < params.ny - 1; ++j)
+    {
+        for (int i = 1; i < params.nx - 1; ++i)
+        {
+            double u = 0.0;
+            double v = 0.0;
+
+            Cell Qcell = {rho(i, j), u, v, p(i, j)};
+            Cell Uc = get_conservative_cell(Qcell, params);
+
+            for (int c = 0; c < 4; ++c)
+                U[c](i, j) = Uc[c];
+        }
+    }
+
+    return U;
+}
 
 Conservative initialize_rayleigh_taylor(Parameters &params)
 {

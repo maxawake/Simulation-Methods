@@ -41,6 +41,9 @@ void compute_rhs_flux(const Conservative &U, Parameters &params, Conservative &r
 
     const int ng = params.nghost;
 
+    const double rho_floor = 1e-10;
+    const double p_floor   = 1e-10;
+
     // X faces at i+1/2 using WENO5 on primitives
     for (int j = ng; j < params.ny - ng; ++j)
         for (int i = ng - 1; i < params.nx - ng; ++i)
@@ -51,6 +54,11 @@ void compute_rhs_flux(const Conservative &U, Parameters &params, Conservative &r
                 QL[c] = weno5_left(Q[c](i - 2, j), Q[c](i - 1, j), Q[c](i, j), Q[c](i + 1, j), Q[c](i + 2, j));
                 QR[c] = weno5_right(Q[c](i - 1, j), Q[c](i, j), Q[c](i + 1, j), Q[c](i + 2, j), Q[c](i + 3, j));
             }
+            // Clamp density and pressure to avoid NaN in Riemann solver
+            QL[0] = std::max(QL[0], rho_floor);
+            QR[0] = std::max(QR[0], rho_floor);
+            QL[3] = std::max(QL[3], p_floor);
+            QR[3] = std::max(QR[3], p_floor);
             Cell F = riemann_hllc(QL, QR, params, 0);
             for (int c = 0; c < 4; ++c)
                 Fx[c](i + 1, j) = F[c];
@@ -66,6 +74,11 @@ void compute_rhs_flux(const Conservative &U, Parameters &params, Conservative &r
                 QL[c] = weno5_left(Q[c](i, j - 2), Q[c](i, j - 1), Q[c](i, j), Q[c](i, j + 1), Q[c](i, j + 2));
                 QR[c] = weno5_right(Q[c](i, j - 1), Q[c](i, j), Q[c](i, j + 1), Q[c](i, j + 2), Q[c](i, j + 3));
             }
+            // Clamp density and pressure to avoid NaN in Riemann solver
+            QL[0] = std::max(QL[0], rho_floor);
+            QR[0] = std::max(QR[0], rho_floor);
+            QL[3] = std::max(QL[3], p_floor);
+            QR[3] = std::max(QR[3], p_floor);
             Cell F = riemann_hllc(QL, QR, params, 1);
             for (int c = 0; c < 4; ++c)
                 Fy[c](i, j + 1) = F[c];
@@ -115,14 +128,14 @@ void advance_rk3(Conservative &U, Parameters &params, BCConfig bc)
     compute_rhs_flux(U0, params, rhs);
     U1 = U0;
     axpy(U1, rhs, dt, params);
-    add_gravity(U1, dt, params.gy, params);
+    //add_gravity(U1, dt, params.gy, params);
     apply_bc(U1, params, bc);
 
     // Stage 2: U2 = 3/4 U0 + 1/4 (U1 + dt L(U1))
     compute_rhs_flux(U1, params, rhs);
     tmp = U1;
     axpy(tmp, rhs, dt, params);
-    add_gravity(tmp, dt, params.gy, params);
+    //add_gravity(tmp, dt, params.gy, params);
     lincomb(U2, U0, 0.75, tmp, 0.25, params);
     apply_bc(U2, params, bc);
 
@@ -130,7 +143,7 @@ void advance_rk3(Conservative &U, Parameters &params, BCConfig bc)
     compute_rhs_flux(U2, params, rhs);
     tmp = U2;
     axpy(tmp, rhs, dt, params);
-    add_gravity(tmp, dt, params.gy, params);
+    //add_gravity(tmp, dt, params.gy, params);
     lincomb(U, U0, 1.0 / 3.0, tmp, 2.0 / 3.0, params);
     apply_bc(U, params, bc);
 }

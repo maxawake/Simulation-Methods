@@ -39,13 +39,13 @@ int main(int argc, char **argv)
     params.Length = 1.0;
     params.gamma = 1.4;
     params.nghost = 3;
-    params.CFL = 0.2;
+    params.CFL = 0.01;
     params.dt = 0.0001;
     params.gy = -1.0;
 
     // Global domain size (interior cells only, will add ghosts later)
-    int nx_global_interior = 1024;
-    int ny_global_interior = 1024;
+    int nx_global_interior = 128;
+    int ny_global_interior = 128;
     
     int nx_global = nx_global_interior + 2 * params.nghost;
     int ny_global = ny_global_interior + 2 * params.nghost;
@@ -58,8 +58,9 @@ int main(int argc, char **argv)
     initialize_cartesian_topology(params, nx_global, ny_global);
 
     // Initialize the problem
-    Conservative U = initialize_riemann_2d(params);
+    //Conservative U = initialize_riemann_2d(params);
     //Conservative U = initialize_sedov_taylor(params);
+    Conservative U = initialize_anisotropic_sedov_taylor(params);
     // Conservative U = initialize_rayleigh_taylor(params);
 
     BCConfig bc;
@@ -77,7 +78,7 @@ int main(int argc, char **argv)
     }
 
     params.t_end = 1.0;
-    params.t_every = 0.01;
+    params.t_every = 0.001;
 
     run_simulation(U, params, bc);
 

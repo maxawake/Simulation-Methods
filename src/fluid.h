@@ -12,12 +12,12 @@ Primitive get_primitive(const Conservative &U, Parameters &params)
     {
         for (int i = 0; i < params.nx; ++i)
         {
-            double rho = U[0](i, j);
+            double rho = std::max(U[0](i, j), 1e-12);
             double u = U[1](i, j) / rho;
             double v = U[2](i, j) / rho;
             double e_tot = U[3](i, j) / rho;
             double e_therm = e_tot - 0.5 * (u * u + v * v);
-            double p = (params.gamma - 1.0) * rho * e_therm;
+            double p = (params.gamma - 1.0) * rho * std::max(e_therm, 1e-12);
 
             Q[0](i, j) = rho;
             Q[1](i, j) = u;
@@ -41,12 +41,12 @@ Cell get_conservative_cell(const Cell &Q, Parameters &params)
 
 Cell get_primitive_cell(const Cell &U, Parameters &params)
 {
-    double rho = U[0];
+    double rho = std::max(U[0], 1e-12);
     double u = U[1] / rho;
     double v = U[2] / rho;
     double e_tot = U[3] / rho;
     double e_therm = e_tot - 0.5 * (u * u + v * v);
-    double p = (params.gamma - 1.0) * rho * e_therm;
+    double p = (params.gamma - 1.0) * rho * std::max(e_therm, 1e-12);
 
     return {rho, u, v, p};
 }
