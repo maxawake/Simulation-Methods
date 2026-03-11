@@ -58,9 +58,9 @@ int main(int argc, char **argv)
     initialize_cartesian_topology(params, nx_global, ny_global);
 
     // Initialize the problem
-    //Conservative U = initialize_riemann_2d(params);
+    Conservative U = initialize_riemann_2d(params);
     //Conservative U = initialize_sedov_taylor(params);
-    Conservative U = initialize_anisotropic_sedov_taylor(params);
+    //Conservative U = initialize_anisotropic_sedov_taylor(params);
     // Conservative U = initialize_rayleigh_taylor(params);
 
     BCConfig bc;

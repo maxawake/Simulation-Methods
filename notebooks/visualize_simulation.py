@@ -14,7 +14,7 @@ video_filename = "simulation.mp4"
 os.makedirs(image_dir, exist_ok=True)
 
 # Read simulation data files
-data_files = sorted(glob.glob(f"{output_dir}/fluid_*.h5"))
+data_files = sorted(glob.glob(f"{output_dir}/frame_*.h5"))
 
 print(f"Found {len(data_files)} HDF5 data files")
 
